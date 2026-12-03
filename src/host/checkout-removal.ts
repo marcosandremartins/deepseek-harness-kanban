@@ -61,7 +61,7 @@ export class CheckoutRemoval {
     await this.dependencies.git.assertRemovable(project, target, input.task.sessionIds, input.repository);
     // The write policy is a refusal too: proving it here keeps a denied removal from
     // archiving first. The removal still re-proves it immediately before Git.
-    await this.dependencies.git.assertPolicy(project, [input.repository.commonDirectory, target], input.task.sessionIds, true);
+    await this.dependencies.git.assertPolicy(project, [input.repository.commonDirectory, target], input.task.sessionIds, 'worktree');
     // Any awaited refusal above can observe a binding that changed meanwhile, and the
     // archiving that follows cannot be undone, so the binding is compared again here.
     this.assertConfirmedTarget(input);

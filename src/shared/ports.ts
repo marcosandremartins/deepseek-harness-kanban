@@ -166,7 +166,7 @@ export interface GitPort {
   remove(project: GitProject, path: string, discardChanges: boolean, sessionIds: string[], signal?: AbortSignal, repository?: GitRepository, options?: { verifiedClean?: boolean }): Promise<void>;
   /** Best-effort repair of moved linked worktrees; returns after the repository admin files were repaired. */
   repair(project: GitProject, worktreePaths: string[], sessionIds: string[], signal?: AbortSignal, repository?: GitRepository): Promise<void>;
-  assertPolicy(project: GitProject, paths: string[], sessionIds: string[], write: boolean): Promise<void>;
+  assertPolicy(project: GitProject, paths: string[], sessionIds: string[], access: GitAccess): Promise<void>;
   projectDirectory(project: GitProject, worktreeRoot?: string): Promise<string>;
 }
 /** Non-persistent inspection of a folder for project registration. */
@@ -180,9 +180,16 @@ export interface CommandResult { exitCode: number; stdout: string; stderr: strin
  * repository costs.
  */
 export type GitDeadline = 'read' | 'tree' | 'write';
+/**
+ * The file effect one Git invocation or policy check needs. A read and a write run
+ * under every participating conversation's own policy. A worktree add, remove, or
+ * repair is a host-side user action on a target that usually lives outside every
+ * conversation's workspace, so it runs without process confinement.
+ */
+export type GitAccess = 'read' | 'write' | 'worktree';
 export interface GitExecutor {
-  run(project: GitProject, args: string[], sessionIds: string[], signal?: AbortSignal, write?: boolean, deadline?: GitDeadline): Promise<CommandResult>;
-  assertPolicy(project: GitProject, paths: string[], sessionIds: string[], write: boolean): Promise<void>;
+  run(project: GitProject, args: string[], sessionIds: string[], signal?: AbortSignal, access?: GitAccess, deadline?: GitDeadline): Promise<CommandResult>;
+  assertPolicy(project: GitProject, paths: string[], sessionIds: string[], access: GitAccess): Promise<void>;
 }
 
 /** Cross-card message delivery into one resolved target conversation. */

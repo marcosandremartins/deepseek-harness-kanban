@@ -18,9 +18,13 @@ A conversation joins the native workspace of its effective project or worktree p
 
 ## Native policy and confinement
 
-[The native adapter](<../../src/host/native.ts>) resolves actual participant policies. Write preflight checks canonical paths against those policies; required Git commands use native confinement unless every participant already has an applicable full-access policy. It does not manufacture a union root, call idle GUI approval as a persistent grant, or auto-escalate to full access. Missing or incomplete confinement and incompatible participant policies fail visibly. Preflight is diagnostic, not a replacement for actual confinement or a race-free authorization guarantee.
+[The native adapter](<../../src/host/native.ts>) resolves actual participant policies. Write preflight checks canonical paths against those policies; required Git commands use native confinement unless every participant already has an applicable full-access policy. It does not manufacture a union root, call idle GUI approval as a persistent grant, or auto-escalate to full access. A missing or failing confinement backend and incompatible participant policies fail visibly. Preflight is diagnostic, not a replacement for actual confinement or a race-free authorization guarantee.
 
-Expected denials include read-only creation or removal and writes outside an original workspace root. Monorepo Git metadata can itself lie outside a subproject's permitted root even when its effective cwd exists. A prior successful Git create does not promise subsequent conversation access or future write permission.
+Plugin-built Git commands accept a backend that reports partial enforcement, such as the Windows ACL backend, whose reads stay unconfined and whose writes stay fenced to the workspace. Scripted stages run user code and still require full enforcement.
+
+Creating, removing, and repairing a worktree are host-side user actions that run without process confinement, because the destination usually lies outside every conversation's workspace. Moving the task's conversations into a created or attached checkout completes that action and grants them nothing. Their target paths are still canonicalized, and the ownership, sharing, and discard checks still apply.
+
+Expected denials include other Git writes outside an original workspace root or from a read-only conversation. Monorepo Git metadata can itself lie outside a subproject's permitted root even when its effective cwd exists. A prior successful Git create does not promise subsequent conversation access or future write permission.
 
 [Task execution guards](<../../src/index.ts>) validate the existing canonical expected and observed directories before send, at native pre-step, and at the public model boundary after request configuration and before the request is sent. A changed or missing directory refuses the send. A deny is not a reason to widen the profile, disable a check, or edit the host.
 

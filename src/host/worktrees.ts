@@ -611,7 +611,9 @@ export class WorktreeCoordinator {
 
   private async switchDirectories(taskId: string, operationId: string, target: string, write: boolean, project: GitProject, probe: ConversationProbe, signal: AbortSignal): Promise<boolean> {
     const { task } = this.read(taskId);
-    await this.git.assertPolicy(project, [target], task.sessionIds, write);
+    // Moving into a created or attached checkout completes that worktree action: its path is
+    // canonicalized, never held to a conversation's writable roots, and the move grants nothing.
+    await this.git.assertPolicy(project, [target], task.sessionIds, write ? 'worktree' : 'read');
     await this.update(taskId, operationId, (_task, operation) => { operation.phase = 'switching'; operation.targetDirectory = target; });
     // Every participant must be idle before the first conversation moves; the create
     // that ran earlier in this pass is not a verdict this step may reuse.
@@ -621,7 +623,7 @@ export class WorktreeCoordinator {
       const current = await this.sessions.directory(id);
       this.progress.accumulate(taskId, operationId, (_task, operation) => { operation.previousDirectories[id] ??= current; });
       if (await canonicalPath(current, true) !== target) {
-        await this.git.assertPolicy(project, [target], [id], write);
+        await this.git.assertPolicy(project, [target], [id], write ? 'worktree' : 'read');
         // The gate above covers the first move. After a conversation has moved, only
         // this one is re-asked, so a later wake still stops before it moves.
         if (moved && !await probe.allIdle([id])) return this.deferToWaiting(taskId, operationId);

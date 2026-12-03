@@ -9,7 +9,7 @@ import { writableRoots, type SandboxExecutionPolicy, type ConfinedArgv } from '@
 import { randomUUID } from 'node:crypto';
 import { lstat, realpath, stat } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import type { GitDeadline, GitExecutor, SessionPort, CommandResult, ProjectProbe, WorkspacePort, HumanPromptContent } from '../shared/ports.js';
+import type { GitAccess, GitDeadline, GitExecutor, SessionPort, CommandResult, ProjectProbe, WorkspacePort, HumanPromptContent } from '../shared/ports.js';
 import type { GitProject } from '../shared/types.js';
 import { KanbanError, invariant } from '../shared/errors.js';
 import { createNativeSessionFacts, inspectedOpenTurn, nativePendingKinds } from './native-facts.js';
@@ -155,17 +155,21 @@ export function createNativePorts(ctx: Context, options: NativePortsOptions = {}
     if ('error' in resolved) throw resolved.error;
     return resolved.agent;
   };
-  const policiesFor = async (project: GitProject, ids: string[], signal?: AbortSignal, write = false): Promise<SandboxExecutionPolicy[]> => {
+  const policiesFor = async (project: GitProject, ids: string[], signal?: AbortSignal, access: GitAccess = 'read'): Promise<SandboxExecutionPolicy[]> => {
     const policyService = ctx.get('sandboxPolicy');
     invariant(policyService, 'SANDBOX_POLICY_UNAVAILABLE', 'The native sandbox policy service is unavailable.');
-    if (ids.length === 0) {
-      // A lazy task can have no native session yet, so there is no session policy to inherit.
-      // Kanban Git commands are host-side user actions; read the project from its Git root and
-      // let a user-initiated mutating command manage a worktree outside that root.
+    if (ids.length === 0 || access === 'worktree') {
+      // Kanban Git commands are host-side user actions with plugin-built argv. A lazy task can
+      // have no native session yet, so there is no session policy to inherit: read the project
+      // from its Git root and let a mutating command manage a worktree outside that root.
+      // A worktree add, remove, or repair is that same user action for every task: its target
+      // usually lives outside every conversation's workspace, and a Windows process sandbox
+      // grants writes to the workspace root only, so it runs unconfined. The plugin still
+      // canonicalizes its paths and proves repository ownership before it runs.
       const base = validatePolicy(policyService.resolve());
       return [validatePolicy({
         ...base,
-        ...(write ? { mode: 'danger-full-access' as const } : {}),
+        ...(access !== 'read' ? { mode: 'danger-full-access' as const } : {}),
         workspaceRoot: project.gitRootPath,
       })];
     }
@@ -182,9 +186,9 @@ export function createNativePorts(ctx: Context, options: NativePortsOptions = {}
     }
     return policies;
   };
-  const checkPaths = async (paths: string[], policies: SandboxExecutionPolicy[], write: boolean) => {
+  const checkPaths = async (paths: string[], policies: SandboxExecutionPolicy[], access: GitAccess) => {
     const canonical = await Promise.all(paths.map(canonicalTarget));
-    if (!write) return;
+    if (access !== 'write') return;
     for (const policy of policies) {
       if (policy.mode === 'danger-full-access') continue;
       const roots = writableRoots(policy);
@@ -437,23 +441,28 @@ export function createNativePorts(ctx: Context, options: NativePortsOptions = {}
     },
   };
   const executor: GitExecutor = {
-    async assertPolicy(project, paths, ids, write) {
-      await checkPaths(paths, await policiesFor(project, ids, undefined, write), write);
+    async assertPolicy(project, paths, ids, access) {
+      await checkPaths(paths, await policiesFor(project, ids, undefined, access), access);
     },
-    async run(project, args, ids, signal, write = false, deadline = 'read') {
+    async run(project, args, ids, signal, access = 'read', deadline = 'read') {
       signal?.throwIfAborted();
       invariant(args.every((arg) => typeof arg === 'string' && !arg.includes('\0')), 'INVALID_GIT_ARGUMENT', 'Git arguments must be exact strings without NUL bytes.');
       const timeout = AbortSignal.timeout(GIT_DEADLINE_MS[deadline]);
       const lifetime = signal ? AbortSignal.any([signal, timeout]) : timeout;
       const cwd = await directoryPath(project.gitRootPath);
-      const policy = commonPolicy(await policiesFor(project, ids, lifetime, write));
+      const policy = commonPolicy(await policiesFor(project, ids, lifetime, access));
       let wrapped: ConfinedArgv | undefined;
       let argv = ['git', ...args];
       if (policy.mode !== 'danger-full-access') {
         const sandbox = ctx.get('sandbox');
         invariant(sandbox, 'SANDBOX_UNAVAILABLE', 'A native confinement backend is required for this Git operation.');
         wrapped = await sandbox.confine(argv, { ...policy, mode: policy.mode }, lifetime);
-        invariant(wrapped.enforcement === 'full', 'SANDBOX_INCOMPLETE', 'The native backend cannot fully enforce this Git operation.');
+        // Partial enforcement is accepted here and only here. The Windows ACL backend leaves reads
+        // unconfined and cannot stop an NTFS hard link from aliasing an outside file; those gaps
+        // matter for untrusted code, while this argv is built by the plugin itself. Writes stay
+        // fenced to the policy's workspace. Scripted stages run user code and still require full.
+        invariant(wrapped.enforcement === 'full' || wrapped.enforcement === 'partial',
+          'SANDBOX_INCOMPLETE', 'The native backend cannot enforce this Git operation.');
         invariant(wrapped.argv.length > 0 && wrapped.argv.every((part) => typeof part === 'string' && !part.includes('\0')),
           'SANDBOX_UNAVAILABLE', 'The native confinement backend returned invalid runner arguments.');
         argv = wrapped.argv;

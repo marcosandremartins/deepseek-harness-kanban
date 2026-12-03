@@ -24,6 +24,8 @@ describe('GitAdapter through the injected executor', () => {
     await adapter.remove(f.project, tree.path, false, []);
     const remove = executor.calls.findIndex(args => args.includes('worktree') && args.includes('remove'));
     expect(remove).toBeGreaterThan(add); expect(executor.writes[remove]).toBe(true);
+    expect([executor.accesses[add], executor.accesses[remove]]).toEqual(['worktree', 'worktree']);
+    expect(executor.accesses.filter((_access, index) => index !== add && index !== remove).every(access => access === 'read')).toBe(true);
   });
 
   it('creates a checkout for an existing branch without deleting that branch on removal', async () => {
@@ -194,6 +196,8 @@ describe('GitAdapter worktree repair', () => {
     expect(executor.calls.at(-1)).toEqual(['-C', f.project.gitRootPath, 'worktree', 'repair', f.tree]);
     expect(executor.policies.some(call => call.write && call.paths.includes(f.tree) && call.paths.includes(path.join(f.project.gitRootPath, '.git')))).toBe(true);
     expect(executor.writes.at(-1)).toBe(true);
+    expect(executor.accesses.at(-1)).toBe('worktree');
+    expect(executor.policies.filter(call => call.write).every(call => call.access === 'worktree')).toBe(true);
   });
 
   it('skips an absent checkout without invoking Git', async () => {
